@@ -19,6 +19,9 @@ COLLECTIONS = [
     "notifications",
     "files",
     "audit_logs",
+    "purchases",
+    "counters",
+    "transactions",
 ]
 
 
@@ -106,6 +109,16 @@ def initialize_database(db: Database):
         "purchases": [
             ([("business_id", ASCENDING), ("purchase_number", ASCENDING)],
              {"unique": True}),
+        ],
+                "counters": [
+            (
+                [
+                    ("business_id", ASCENDING),
+                    ("type", ASCENDING),
+                    ("year", ASCENDING),
+                ],
+                {"unique": True},
+            ),
         ],
         "transactions": [
             ([("business_id", ASCENDING), ("transaction_date", DESCENDING)], {}),

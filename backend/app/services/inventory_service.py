@@ -42,6 +42,7 @@ def create_inventory_item(
 
 
 
+
 def create_stock_movement(
     db: Database,
     business_id: str,
@@ -49,29 +50,31 @@ def create_stock_movement(
     movement_type: str,
     quantity: int,
     reference: str,
+    session=None,
 ):
     if not ObjectId.is_valid(item_id):
         raise ValueError("Invalid inventory item ID")
 
     item_object_id = ObjectId(item_id)
+    now = datetime.now(timezone.utc)
 
     if movement_type == "Stock In":
         stock_update = {
             "$inc": {"stock": quantity},
-            "$set": {"updated_at": datetime.now(timezone.utc)},
+            "$set": {"updated_at": now},
         }
 
     elif movement_type == "Stock Out":
         stock_update = {
             "$inc": {"stock": -quantity},
-            "$set": {"updated_at": datetime.now(timezone.utc)},
+            "$set": {"updated_at": now},
         }
 
     elif movement_type == "Adjustment":
         stock_update = {
             "$set": {
                 "stock": quantity,
-                "updated_at": datetime.now(timezone.utc),
+                "updated_at": now,
             }
         }
 
@@ -87,12 +90,12 @@ def create_stock_movement(
     if movement_type == "Stock Out":
         query["stock"] = {"$gte": quantity}
 
-    def transaction_operation(session):
+    def transaction_operation(active_session):
         updated_item = db.inventory.find_one_and_update(
             query,
             stock_update,
             return_document=ReturnDocument.AFTER,
-            session=session,
+            session=active_session,
         )
 
         if not updated_item:
@@ -110,7 +113,7 @@ def create_stock_movement(
 
         result = db.stock_movements.insert_one(
             movement,
-            session=session,
+            session=active_session,
         )
 
         return db.stock_movements.find_one(
@@ -118,8 +121,13 @@ def create_stock_movement(
                 "_id": result.inserted_id,
                 "business_id": business_id,
             },
-            session=session,
+            session=active_session,
         )
 
-    with db.client.start_session() as session:
-        return session.with_transaction(transaction_operation)
+    # Reuse an existing transaction when supplied.
+    if session is not None:
+        return transaction_operation(session)
+
+    # Otherwise, create a transaction for manual stock movements.
+    with db.client.start_session() as new_session:
+        return new_session.with_transaction(transaction_operation)

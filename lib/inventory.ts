@@ -17,6 +17,37 @@ export type InventoryItem = {
   supplier: string;
 };
 
+
+export type InventoryApiResponse = {
+  id: string;
+  name: string;
+  sku: string;
+  category: InventoryCategory;
+  unit: string;
+  stock: number;
+  low_stock_at: number;
+  cost_per_unit: number;
+  supplier: string;
+  is_active: boolean;
+};
+
+export function mapInventoryFromApi(
+  item: InventoryApiResponse
+): InventoryItem {
+  return {
+    id: item.id,
+    name: item.name,
+    sku: item.sku,
+    category: item.category,
+    unit: item.unit,
+    stock: item.stock,
+    lowStockAt: item.low_stock_at,
+    costPerUnit: item.cost_per_unit,
+    supplier: item.supplier,
+  };
+}
+
+
 export const initialInventory: InventoryItem[] = [
   {
     id: 'INV-001',

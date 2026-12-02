@@ -11,6 +11,8 @@ from app.routes.orders import router as orders_router
 from app.routes.customers import router as customers_router
 from app.routes.inventory import router as inventory_router
 from app.routes.production import router as production_router
+from app.routes.suppliers import router as suppliers_router
+from app.routes.purchases import router as purchases_router
 
 from app.database import (
     connect_to_mongodb,
@@ -93,6 +95,10 @@ app.include_router(customers_router, prefix=settings.api_prefix)
 app.include_router(inventory_router, prefix=settings.api_prefix)
 
 app.include_router(production_router, prefix=settings.api_prefix)
+
+app.include_router(suppliers_router, prefix=settings.api_prefix)
+
+app.include_router(purchases_router, prefix=settings.api_prefix)
 
 @app.get("/")
 async def root():

@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Search, Plus, X, Users, Building2, ShoppingCart,
   Wallet, Eye, Pencil, Trash2, Phone, MapPin,
@@ -9,15 +9,23 @@ import {
 } from 'lucide-react';
 
 import {
-  initialSuppliers,
   initialPurchases,
+  mapSupplierFromApi,
+  type SupplierApiResponse,
   type Supplier,
   type PurchaseOrder,
   type SupplierCountry,
   type PurchaseStatus,
+  type SupplierPurchaseSummary,
+  mapPurchaseFromApi,
+  type PurchaseApiResponse,
 } from '@/lib/suppliers';
 
-import { initialInventory } from '@/lib/inventory';
+import {
+  mapInventoryFromApi,
+  type InventoryApiResponse,
+  type InventoryItem,
+} from '@/lib/inventory';
 
 const money = (amount: number, currency: 'NPR' | 'INR') =>
   `${currency} ${amount.toLocaleString('en-IN', {
@@ -33,6 +41,7 @@ const supplierEmpty = {
   country: 'Nepal' as SupplierCountry,
   category: 'General',
   openingBalance: '0',
+  panVat: '',
   notes: '',
 };
 
@@ -44,7 +53,6 @@ const purchaseEmpty = {
   currency: 'NPR' as 'NPR' | 'INR',
   exchangeRate: '1',
   additionalCharges: '0',
-  paidAmount: '0',
   expectedDate: '',
   notes: '',
 };
@@ -58,8 +66,85 @@ const statusStyles: Record<PurchaseStatus, string> = {
 };
 
 export default function SuppliersPage() {
-  const [suppliers, setSuppliers] = useState(initialSuppliers);
-  const [purchases, setPurchases] = useState(initialPurchases);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [suppliersLoading, setSuppliersLoading] = useState(true);
+  useEffect(() => {
+    async function loadSuppliers() {
+      try {
+        const response = await fetch('/api/suppliers?active_only=true');
+
+        if (!response.ok) {
+          throw new Error('Unable to load suppliers.');
+        }
+
+        const data: SupplierApiResponse[] = await response.json();
+
+        setSuppliers(data.map(mapSupplierFromApi));
+      } catch (error) {
+        console.error('Supplier loading error:', error);
+        alert('Unable to load suppliers. Please refresh the page.');
+      } finally {
+        setSuppliersLoading(false);
+      }
+    }
+
+    loadSuppliers();
+  }, []);
+
+  const [purchases, setPurchases] = useState<PurchaseOrder[]>([]);
+  const [purchasesLoading, setPurchasesLoading] = useState(true);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+
+  useEffect(() => {
+    async function loadPurchases() {
+      try {
+        const response = await fetch('/api/purchases');
+
+        if (!response.ok) {
+          throw new Error('Unable to load purchases.');
+        }
+
+        const data: PurchaseApiResponse[] = await response.json();
+
+        setPurchases(data.map(mapPurchaseFromApi));
+      } catch (error) {
+        console.error('Purchase loading error:', error);
+        alert('Unable to load purchases. Please refresh the page.');
+      } finally {
+        setPurchasesLoading(false);
+      }
+    }
+
+    loadPurchases();
+  }, []);
+
+  useEffect(() => {
+    async function loadInventory() {
+      try {
+        const response = await fetch('/api/inventory');
+
+        if (!response.ok) {
+          throw new Error('Unable to load inventory.');
+        }
+
+        const data: InventoryApiResponse[] = await response.json();
+
+        setInventoryItems(
+          data
+            .filter(item => item.is_active)
+            .map(mapInventoryFromApi)
+        );
+      } catch (error) {
+        console.error('Inventory loading error:', error);
+        alert('Unable to load inventory. Please refresh the page.');
+      } finally {
+        setInventoryLoading(false);
+      }
+    }
+
+    loadInventory();
+  }, []);
 
   const [query, setQuery] = useState('');
   const [countryFilter, setCountryFilter] = useState('All');
@@ -68,11 +153,77 @@ export default function SuppliersPage() {
   const [supplierModal, setSupplierModal] = useState(false);
   const [purchaseModal, setPurchaseModal] = useState(false);
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
+
+  useEffect(() => {
+    if (!selectedSupplier) {
+      setSupplierSummary(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadSupplierSummary() {
+      setSummaryLoading(true);
+
+      try {
+        const response = await fetch(
+          `/api/suppliers/${selectedSupplier!.id}`
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.detail || 'Unable to load supplier summary.'
+          );
+        }
+
+        if (!cancelled) {
+          setSupplierSummary(data as SupplierPurchaseSummary);
+        }
+      } catch (error) {
+        console.error('Supplier summary error:', error);
+
+        if (!cancelled) {
+          setSupplierSummary(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setSummaryLoading(false);
+        }
+      }
+    }
+
+    loadSupplierSummary();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSupplier?.id]);
+
+  const [supplierSummary, setSupplierSummary] =
+    useState<SupplierPurchaseSummary | null>(null);
+
+  const [summaryLoading, setSummaryLoading] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseOrder | null>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
 
   const [supplierForm, setSupplierForm] = useState(supplierEmpty);
   const [purchaseForm, setPurchaseForm] = useState(purchaseEmpty);
+  const [paymentModal, setPaymentModal] = useState(false);
+
+  const [paymentForm, setPaymentForm] = useState({
+    amount: '',
+    paymentDate: new Date().toISOString().slice(0, 10),
+    paymentMethod: 'Cash' as
+      | 'Cash'
+      | 'Bank Transfer'
+      | 'eSewa'
+      | 'Khalti'
+      | 'Other',
+    reference: '',
+    notes: '',
+  });
 
   const filteredSuppliers = useMemo(() => {
     return suppliers.filter(supplier => {
@@ -121,13 +272,15 @@ export default function SuppliersPage() {
       country: supplier.country,
       category: supplier.category,
       openingBalance: String(supplier.openingBalance),
+      panVat: supplier.panVat || '',
       notes: supplier.notes,
     });
     setSupplierModal(true);
     setSelectedSupplier(null);
   }
 
-  function saveSupplier(e: React.FormEvent<HTMLFormElement>) {
+
+  async function saveSupplier(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const openingBalance = Number(supplierForm.openingBalance);
@@ -137,48 +290,123 @@ export default function SuppliersPage() {
       return;
     }
 
-    const updated: Supplier = {
-      id: editingSupplierId ?? `SUP-${Date.now()}`,
+    const existingSupplier = suppliers.find(
+      supplier => supplier.id === editingSupplierId
+    );
+
+    const payload = {
       name: supplierForm.name.trim(),
-      contactPerson: supplierForm.contactPerson.trim(),
+      contact_person: supplierForm.contactPerson.trim(),
       phone: supplierForm.phone.trim(),
-      email: supplierForm.email.trim(),
+      email: supplierForm.email.trim() || null,
       address: supplierForm.address.trim(),
       country: supplierForm.country,
       currency: supplierForm.country === 'India' ? 'INR' : 'NPR',
       category: supplierForm.category.trim() || 'General',
-      openingBalance,
+      opening_balance: openingBalance,
+      pan_vat: existingSupplier?.panVat ?? '',
       notes: supplierForm.notes.trim(),
+      is_active: existingSupplier?.isActive ?? true,
     };
 
-    if (editingSupplierId) {
-      setSuppliers(previous =>
-        previous.map(s => s.id === editingSupplierId ? updated : s)
+    try {
+      const response = await fetch(
+        editingSupplierId
+          ? `/api/suppliers/${editingSupplierId}`
+          : '/api/suppliers',
+        {
+          method: editingSupplierId ? 'PUT' : 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        }
       );
-    } else {
-      setSuppliers(previous => [updated, ...previous]);
-    }
 
-    setSupplierModal(false);
-    setEditingSupplierId(null);
-    setSupplierForm(supplierEmpty);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Unable to save supplier.');
+      }
+
+      const savedSupplier = mapSupplierFromApi(
+        data as SupplierApiResponse
+      );
+
+      if (editingSupplierId) {
+        setSuppliers(previous =>
+          previous.map(s =>
+            s.id === editingSupplierId ? savedSupplier : s
+          )
+        );
+      } else {
+        setSuppliers(previous => [savedSupplier, ...previous]);
+      }
+
+      setSupplierModal(false);
+      setEditingSupplierId(null);
+      setSupplierForm(supplierEmpty);
+
+      alert(
+        editingSupplierId
+          ? 'Supplier updated successfully.'
+          : 'Supplier created successfully.'
+      );
+    } catch (error) {
+      console.error('Supplier save error:', error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to save supplier.'
+      );
+    }
   }
 
-  function deleteSupplier(id: string) {
+
+  async function deleteSupplier(id: string) {
     const hasPurchases = purchases.some(
-      purchase => purchase.supplierId === id && purchase.status !== 'Cancelled'
+      purchase =>
+        purchase.supplierId === id &&
+        purchase.status !== 'Cancelled'
     );
 
     if (hasPurchases) {
-      alert('This supplier has purchase records. Cancel or retain those records before deleting the supplier.');
+      alert(
+        'This supplier has purchase records. Cancel or retain those records before archiving the supplier.'
+      );
       return;
     }
 
-    if (!window.confirm('Delete this supplier?')) return;
+    if (!window.confirm('Archive this supplier?')) return;
 
-    setSuppliers(previous => previous.filter(s => s.id !== id));
-    setSelectedSupplier(null);
+    try {
+      const response = await fetch(`/api/suppliers/${id}`, {
+        method: 'DELETE',
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Unable to archive supplier.');
+      }
+
+      setSuppliers(previous =>
+        previous.filter(supplier => supplier.id !== id)
+      );
+
+      setSelectedSupplier(null);
+
+      alert('Supplier archived successfully.');
+    } catch (error) {
+      console.error('Supplier archive error:', error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to archive supplier.'
+      );
+    }
   }
+
 
   function openNewPurchase() {
     if (suppliers.length === 0) {
@@ -189,7 +417,7 @@ export default function SuppliersPage() {
     setPurchaseForm({
       ...purchaseEmpty,
       supplierId: suppliers[0].id,
-      inventoryItemId: initialInventory[0]?.id ?? '',
+      inventoryItemId: inventoryItems[0]?.id ?? '',
       currency: suppliers[0].currency,
       exchangeRate: suppliers[0].currency === 'INR' ? '1.6' : '1',
     });
@@ -197,11 +425,12 @@ export default function SuppliersPage() {
     setPurchaseModal(true);
   }
 
-  function savePurchase(e: React.FormEvent<HTMLFormElement>) {
+
+  async function savePurchase(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const supplier = suppliers.find(s => s.id === purchaseForm.supplierId);
-    const inventoryItem = initialInventory.find(
+    const inventoryItem = inventoryItems.find(
       item => item.id === purchaseForm.inventoryItemId
     );
 
@@ -209,7 +438,7 @@ export default function SuppliersPage() {
     const unitCost = Number(purchaseForm.unitCost);
     const charges = Number(purchaseForm.additionalCharges);
     const exchangeRate = Number(purchaseForm.exchangeRate);
-    const paidAmount = Number(purchaseForm.paidAmount);
+    
 
     if (!supplier || !inventoryItem) {
       alert('Select a valid supplier and inventory item.');
@@ -220,100 +449,293 @@ export default function SuppliersPage() {
       !Number.isInteger(quantity) || quantity <= 0 ||
       !Number.isFinite(unitCost) || unitCost < 0 ||
       !Number.isFinite(charges) || charges < 0 ||
-      !Number.isFinite(exchangeRate) || exchangeRate <= 0 ||
-      !Number.isFinite(paidAmount) || paidAmount < 0
+      !Number.isFinite(exchangeRate) || exchangeRate <= 0 
     ) {
       alert('Please enter valid purchase amounts and quantities.');
       return;
     }
 
-    const subtotal = quantity * unitCost;
-    const total = subtotal + charges;
+    const currency = purchaseForm.currency;
+    const rate = currency === 'NPR' ? 1 : exchangeRate;
+    const total = quantity * unitCost + charges;
 
-    if (paidAmount > total) {
-      alert('Paid amount cannot exceed the purchase total.');
+    try {
+      const response = await fetch('/api/purchases', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(
+          {
+            supplier_id: supplier.id,
+            purchase_date: new Date().toISOString().slice(0, 10),
+            expected_date: purchaseForm.expectedDate || null,
+            currency,
+            exchange_rate: rate,
+            items: [
+              {
+                inventory_item_id: inventoryItem.id,
+                item_name: inventoryItem.name,
+                quantity,
+                unit_cost: unitCost,
+                total: quantity * unitCost,
+              },
+            ],
+            subtotal: quantity * unitCost,
+            discount: 0,
+            tax: 0,
+            shipping_cost: charges,
+            grand_total: total,
+            notes: purchaseForm.notes.trim(),
+            status: 'Ordered',
+          }
+        ),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail, null, 2) ||
+            'Unable to create purchase.'
+        );
+      }
+
+      const newPurchase = mapPurchaseFromApi(data as PurchaseApiResponse);
+
+      setPurchases(previous => [newPurchase, ...previous]);
+      setPurchaseModal(false);
+      setPurchaseForm(purchaseEmpty);
+
+      alert('Purchase order created successfully!');
+    } catch (error) {
+      console.error('Purchase creation error:', error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to create purchase. Please try again.'
+      );
+    }
+  }
+
+
+
+  async function receivePurchase(purchase: PurchaseOrder) {
+    if (
+      purchase.status === 'Received' ||
+      purchase.status === 'Cancelled'
+    ) {
       return;
     }
 
-    const currency = purchaseForm.currency;
-    const rate = currency === 'NPR' ? 1 : exchangeRate;
+    const remainingItems = purchase.items
+      .map(item => ({
+        inventory_item_id: item.inventoryItemId,
+        quantity: item.quantity - item.receivedQuantity,
+      }))
+      .filter(item => item.quantity > 0);
 
-    const newPurchase: PurchaseOrder = {
-      id: `PO-${Date.now()}`,
-      supplierId: supplier.id,
-      supplierName: supplier.name,
-      date: new Date().toISOString().slice(0, 10),
-      expectedDate: purchaseForm.expectedDate,
-      currency,
-      exchangeRate: rate,
-      items: [{
-        inventoryItemId: inventoryItem.id,
-        itemName: inventoryItem.name,
-        quantity,
-        unitCost,
-        receivedQuantity: 0,
-      }],
-      subtotal,
-      additionalCharges: charges,
-      total,
-      nprEquivalent: total * rate,
-      paidAmount,
-      status: 'Ordered',
-      notes: purchaseForm.notes.trim(),
-    };
-
-    setPurchases(previous => [newPurchase, ...previous]);
-    setPurchaseModal(false);
-    setPurchaseForm(purchaseEmpty);
-  }
-
-  function receivePurchase(purchase: PurchaseOrder) {
-    if (purchase.status === 'Received' || purchase.status === 'Cancelled') return;
-
-    const remaining = purchase.items.reduce(
-      (sum, item) => sum + item.quantity - item.receivedQuantity,
+    const remaining = remainingItems.reduce(
+      (sum, item) => sum + item.quantity,
       0
     );
 
     if (remaining <= 0) return;
 
-    if (!window.confirm(`Mark all remaining ${remaining} units as received?`)) {
+    if (
+      !window.confirm(
+        `Mark all remaining ${remaining} units as received?`
+      )
+    ) {
       return;
     }
 
-    const updated: PurchaseOrder = {
-      ...purchase,
-      items: purchase.items.map(item => ({
-        ...item,
-        receivedQuantity: item.quantity,
-      })),
-      status: 'Received',
-    };
+    try {
+      const response = await fetch(
+        `/api/purchases/${purchase.id}/receive`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            items: remainingItems,
+            notes: '',
+          }),
+        }
+      );
 
-    setPurchases(previous =>
-      previous.map(p => p.id === purchase.id ? updated : p)
-    );
+      const data = await response.json();
 
-    setSelectedPurchase(updated);
-    alert('Purchase marked as received. Inventory synchronization will be enabled in the integration phase.');
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail, null, 2) ||
+            'Unable to receive purchase.'
+        );
+      }
+
+      const updated = mapPurchaseFromApi(
+        data as PurchaseApiResponse
+      );
+
+      setPurchases(previous =>
+        previous.map(p =>
+          p.id === purchase.id ? updated : p
+        )
+      );
+
+      setSelectedPurchase(updated);
+
+      alert(
+        'Purchase received successfully. Inventory stock has been updated.'
+      );
+    } catch (error) {
+      console.error('Purchase receiving error:', error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to receive purchase.'
+      );
+    }
   }
 
-  function cancelPurchase(purchase: PurchaseOrder) {
-    if (purchase.status === 'Received') {
-      alert('A received purchase cannot be cancelled here. Use a stock adjustment for returned goods.');
+
+  async function recordPurchasePayment(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+
+    if (!selectedPurchase) return;
+
+    const amount = Number(paymentForm.amount);
+    const outstanding =
+      selectedPurchase.total - selectedPurchase.paidAmount;
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      alert('Enter a valid payment amount.');
       return;
     }
 
+    if (amount > outstanding + 0.001) {
+      alert('Payment cannot exceed the outstanding balance.');
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `/api/purchases/${selectedPurchase.id}/payments`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            amount,
+            payment_date: paymentForm.paymentDate,
+            payment_method: paymentForm.paymentMethod,
+            reference: paymentForm.reference.trim(),
+            notes: paymentForm.notes.trim(),
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail, null, 2) ||
+            'Unable to record payment.'
+        );
+      }
+
+      const updated = mapPurchaseFromApi(
+        data as PurchaseApiResponse
+      );
+
+      setPurchases(previous =>
+        previous.map(p =>
+          p.id === updated.id ? updated : p
+        )
+      );
+
+      setSelectedPurchase(updated);
+      setPaymentModal(false);
+
+      setPaymentForm({
+        amount: '',
+        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentMethod: 'Cash',
+        reference: '',
+        notes: '',
+      });
+
+      alert('Supplier payment recorded successfully.');
+    } catch (error) {
+      console.error('Purchase payment error:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to record payment.'
+      );
+    }
+  }
+
+
+
+  
+  async function cancelPurchase(purchase: PurchaseOrder) {
     if (!window.confirm('Cancel this purchase order?')) return;
 
-    setPurchases(previous =>
-      previous.map(p =>
-        p.id === purchase.id ? { ...p, status: 'Cancelled' } : p
-      )
-    );
+    try {
+      const response = await fetch(
+        `/api/purchases/${purchase.id}/cancel`,
+        {
+          method: 'POST',
+        }
+      );
 
-    setSelectedPurchase(null);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail) ||
+                'Unable to cancel purchase.'
+        );
+      }
+
+      const updated = mapPurchaseFromApi(
+        data as PurchaseApiResponse
+      );
+
+      setPurchases(previous =>
+        previous.map(p =>
+          p.id === updated.id ? updated : p
+        )
+      );
+
+      setSelectedPurchase(null);
+
+      alert('Purchase cancelled successfully.');
+    } catch (error) {
+      console.error('Purchase cancellation error:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Unable to cancel purchase.'
+      );
+    }
   }
+
 
   return (
     <main className="min-w-0 flex-1">
@@ -356,15 +778,6 @@ export default function SuppliersPage() {
           </h2>
           <p className="mt-1 text-xs text-slate-500">
             Track Nepal and India suppliers, purchase orders and payments.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-amber-400/15 bg-amber-400/[.05] px-4 py-3">
-          <p className="text-[11px] font-semibold text-amber-100">
-            Preview mode · Sample supplier and purchase data
-          </p>
-          <p className="mt-1 text-[10px] text-amber-100/55">
-            Changes are temporary. Receiving a purchase updates its status only; shared inventory synchronization is not connected yet.
           </p>
         </div>
 
@@ -597,6 +1010,7 @@ export default function SuppliersPage() {
                 { key: 'email', label: 'Email address', required: false },
                 { key: 'address', label: 'Full address', required: true },
                 { key: 'category', label: 'Supply category', required: false },
+                { key: 'panVat', label: 'PAN / VAT number', required: false },
               ].map(field => (
                 <label key={field.key} className="block">
                   <span className="mb-2 block text-[10px] text-slate-400">{field.label}</span>
@@ -702,7 +1116,7 @@ export default function SuppliersPage() {
                   onChange={e => setPurchaseForm(p => ({ ...p, inventoryItemId: e.target.value }))}
                   className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none"
                 >
-                  {initialInventory.map(item => (
+                  {inventoryItems.map(item => (
                     <option key={item.id} value={item.id}>{item.name}</option>
                   ))}
                 </select>
@@ -738,10 +1152,7 @@ export default function SuppliersPage() {
                   <span className="mb-2 block text-[10px] text-slate-400">Additional charges ({purchaseForm.currency})</span>
                   <input type="number" min="0" step="any" value={purchaseForm.additionalCharges} onChange={e => setPurchaseForm(p => ({ ...p, additionalCharges: e.target.value }))} className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none" />
                 </label>
-                <label className="block">
-                  <span className="mb-2 block text-[10px] text-slate-400">Amount paid ({purchaseForm.currency})</span>
-                  <input type="number" min="0" step="any" value={purchaseForm.paidAmount} onChange={e => setPurchaseForm(p => ({ ...p, paidAmount: e.target.value }))} className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none" />
-                </label>
+               
               </div>
 
               <label className="block">
@@ -799,6 +1210,7 @@ export default function SuppliersPage() {
                 ['Email', selectedSupplier.email || 'Not provided'],
                 ['Address', selectedSupplier.address],
                 ['Country', selectedSupplier.country],
+                ['PAN / VAT', selectedSupplier.panVat || 'Not provided'],
                 ['Currency', selectedSupplier.currency],
                 ['Category', selectedSupplier.category],
                 ['Opening balance', money(selectedSupplier.openingBalance, selectedSupplier.currency)],
@@ -810,6 +1222,61 @@ export default function SuppliersPage() {
                 </div>
               ))}
             </div>
+
+
+            <div className="mt-5 rounded-xl border border-line bg-canvas p-4">
+              <h4 className="text-xs font-semibold text-white">
+                Purchase & Financial Summary
+              </h4>
+
+              {summaryLoading ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  Loading financial summary...
+                </p>
+              ) : supplierSummary ? (
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-[10px] text-slate-500">Total purchases</p>
+                    <p className="mt-1 text-sm font-semibold text-white">
+                      {supplierSummary.total_purchases}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[10px] text-slate-500">Unpaid purchases</p>
+                    <p className="mt-1 text-sm font-semibold text-white">
+                      {supplierSummary.unpaid_purchases}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[10px] text-slate-500">Total purchased</p>
+                    <p className="mt-1 text-sm font-semibold text-white">
+                      {money(supplierSummary.total_purchased, 'NPR')}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[10px] text-slate-500">Total paid</p>
+                    <p className="mt-1 text-sm font-semibold text-emerald-300">
+                      {money(supplierSummary.total_paid, 'NPR')}
+                    </p>
+                  </div>
+
+                  <div className="col-span-2 border-t border-line pt-3">
+                    <p className="text-[10px] text-slate-500">Outstanding balance</p>
+                    <p className="mt-1 text-lg font-semibold text-amber-300">
+                      {money(supplierSummary.outstanding, 'NPR')}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-slate-500">
+                  Financial summary is currently unavailable.
+                </p>
+              )}
+            </div>
+
 
             <div className="mt-5 flex gap-2">
               <button onClick={() => openEditSupplier(selectedSupplier)} className="flex-1 rounded-xl bg-violet-500 py-3 text-xs font-semibold text-white">
@@ -868,6 +1335,59 @@ export default function SuppliersPage() {
               </div>
             </div>
 
+              {/* Payment History */}
+              <div className="border-t border-line pt-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <p className="text-xs font-semibold text-white">
+                    Payment History
+                  </p>
+                  <span className="rounded-full bg-violet-500/10 px-2 py-1 text-[9px] text-violet-300">
+                    {selectedPurchase.payments.length} payments
+                  </span>
+                </div>
+
+                {selectedPurchase.payments.length > 0 ? (
+                  <div className="space-y-3">
+                    {selectedPurchase.payments.map(payment => (
+                      <div
+                        key={payment.paymentId}
+                        className="rounded-xl border border-line bg-canvas p-3"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-xs font-semibold text-emerald-300">
+                            {money(payment.amount, selectedPurchase.currency)}
+                          </p>
+                          <span className="text-[9px] text-slate-500">
+                            {payment.paymentDate}
+                          </span>
+                        </div>
+
+                        <p className="mt-2 text-[10px] text-slate-300">
+                          {payment.paymentMethod}
+                        </p>
+
+                        {payment.reference && (
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            Reference: {payment.reference}
+                          </p>
+                        )}
+
+                        {payment.notes && (
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            Notes: {payment.notes}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-line bg-canvas p-4 text-center text-[10px] text-slate-500">
+                    No payments recorded yet.
+                  </p>
+                )}
+              </div>
+
+
             <div className="mt-5 flex flex-wrap gap-2">
               {selectedPurchase.status !== 'Received' && selectedPurchase.status !== 'Cancelled' && (
                 <button
@@ -886,11 +1406,169 @@ export default function SuppliersPage() {
                   Cancel order
                 </button>
               )}
+              {selectedPurchase.status !== 'Cancelled' &&
+                selectedPurchase.total > selectedPurchase.paidAmount && (
+                  <button
+                    onClick={() => setPaymentModal(true)}
+                    className="flex-1 rounded-xl bg-violet-500 py-3 text-xs font-semibold text-white hover:bg-violet-400"
+                  >
+                    <Wallet size={14} className="mr-2 inline" />
+                    Record Payment
+                  </button>
+                )}
               <button onClick={() => setSelectedPurchase(null)} className="flex-1 rounded-xl border border-line py-3 text-xs text-slate-300">
                 Close
               </button>
             </div>
           </div>
+
+          {/* Record Payment Modal */}
+          {paymentModal && selectedPurchase && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm">
+              <div className="my-auto w-full max-w-md rounded-2xl border border-line bg-panel p-5 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-line pb-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Record Supplier Payment
+                    </h3>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      {selectedPurchase.supplierName}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModal(false)}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-white/5"
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-line bg-canvas p-4">
+                  <p className="text-[10px] text-slate-500">Outstanding balance</p>
+                  <p className="mt-1 text-xl font-semibold text-amber-300">
+                    {money(
+                      Math.max(
+                        0,
+                        selectedPurchase.total - selectedPurchase.paidAmount
+                      ),
+                      selectedPurchase.currency
+                    )}
+                  </p>
+                </div>
+
+                <form onSubmit={recordPurchasePayment} className="mt-5 space-y-4">
+                  <label className="block">
+                    <span className="mb-2 block text-[10px] text-slate-400">
+                      Payment amount ({selectedPurchase.currency})
+                    </span>
+                    <input
+                      required
+                      type="number"
+                      min="0.01"
+                      max={Math.max(
+                        0,
+                        selectedPurchase.total - selectedPurchase.paidAmount
+                      )}
+                      step="any"
+                      value={paymentForm.amount}
+                      onChange={e =>
+                        setPaymentForm(p => ({ ...p, amount: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none focus:border-violet-400"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-2 block text-[10px] text-slate-400">
+                      Payment date
+                    </span>
+                    <input
+                      required
+                      type="date"
+                      value={paymentForm.paymentDate}
+                      onChange={e =>
+                        setPaymentForm(p => ({
+                          ...p,
+                          paymentDate: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-2 block text-[10px] text-slate-400">
+                      Payment method
+                    </span>
+                    <select
+                      value={paymentForm.paymentMethod}
+                      onChange={e =>
+                        setPaymentForm(p => ({
+                          ...p,
+                          paymentMethod: e.target.value as typeof p.paymentMethod,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="eSewa">eSewa</option>
+                      <option value="Khalti">Khalti</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-2 block text-[10px] text-slate-400">
+                      Transaction reference
+                    </span>
+                    <input
+                      value={paymentForm.reference}
+                      onChange={e =>
+                        setPaymentForm(p => ({
+                          ...p,
+                          reference: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional transaction ID"
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-2 block text-[10px] text-slate-400">
+                      Notes
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={paymentForm.notes}
+                      onChange={e =>
+                        setPaymentForm(p => ({ ...p, notes: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-line bg-canvas px-3 py-3 text-xs text-white outline-none"
+                    />
+                  </label>
+
+                  <div className="flex justify-end gap-2 border-t border-line pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentModal(false)}
+                      className="rounded-xl border border-line px-4 py-2.5 text-xs text-slate-400"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-violet-500 px-5 py-2.5 text-xs font-semibold text-white hover:bg-violet-400"
+                    >
+                      Save Payment
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </main>
