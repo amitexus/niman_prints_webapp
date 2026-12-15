@@ -13,6 +13,8 @@ from app.routes.inventory import router as inventory_router
 from app.routes.production import router as production_router
 from app.routes.suppliers import router as suppliers_router
 from app.routes.purchases import router as purchases_router
+from app.routes.finance import router as finance_router
+from app.routes.dashboard import router as dashboard_router
 
 from app.database import (
     connect_to_mongodb,
@@ -43,21 +45,24 @@ async def lifespan(app: FastAPI):
 
         initialization_result = initialize_database(database)
 
-        app.state.database_connected = True
-        app.state.database_initialization = initialization_result
-
-        print("Niman Prints API started successfully")
-
     except Exception as error:
         app.state.database_connected = False
         app.state.database_initialization = None
 
         print(f"Backend startup error: {error}")
 
-    yield
+        close_mongodb_connection()
+        raise
 
-    close_mongodb_connection()
+    app.state.database_connected = True
+    app.state.database_initialization = initialization_result
 
+    print("Niman Prints API started successfully")
+
+    try:
+        yield
+    finally:
+        close_mongodb_connection()
 
 app = FastAPI(
     title=settings.app_name,
@@ -99,6 +104,10 @@ app.include_router(production_router, prefix=settings.api_prefix)
 app.include_router(suppliers_router, prefix=settings.api_prefix)
 
 app.include_router(purchases_router, prefix=settings.api_prefix)
+
+app.include_router(finance_router, prefix=settings.api_prefix)
+
+app.include_router(dashboard_router, prefix=settings.api_prefix)
 
 @app.get("/")
 async def root():

@@ -94,54 +94,69 @@ export default function ProductionPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [apiError, setApiError] = useState(''); const [query, setQuery] = useState('');
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
-  useEffect(() => {
-    async function loadProductionJobs() {
-      try {
-        setIsLoading(true);
-        setApiError('');
+  
+useEffect(() => {
+  async function loadProductionJobs() {
+    try {
+      setIsLoading(true);
+      setApiError('');
 
-        const response = await fetch('/api/production');
+      const response = await fetch('/api/production');
+      const data = await response.json();
 
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.detail || 'Failed to load production jobs.');
-        }
-
-        const apiJobs: ProductionApiJob[] = Array.isArray(data)
-          ? data
-          : data.items || data.jobs || [];
-
-        setJobs(apiJobs.map(mapProductionJob));
-      } catch (error) {
-        setApiError(
-          error instanceof Error
-            ? error.message
-            : 'Unable to load production jobs.'
-        );
-      } finally {
-        setIsLoading(false);
+      if (!response.ok) {
+        throw new Error(data.detail || 'Failed to load production jobs.');
       }
+
+      const apiJobs: ProductionApiJob[] = Array.isArray(data)
+        ? data
+        : data.items || data.jobs || [];
+
+      setJobs(apiJobs.map(mapProductionJob));
+    } catch (error) {
+      setApiError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load production jobs.'
+      );
+    } finally {
+      setIsLoading(false);
     }
+  }
 
-    async function loadOrders() {
-      try {
-        const response = await fetch('/api/orders?limit=500');
+  async function loadOrders() {
+    try {
+      const response = await fetch('/api/orders?limit=500');
 
-        if (!response.ok) {
-          throw new Error('Unable to load orders.');
-        }
-
-        const data: ProductionOrder[] = await response.json();
-        setOrders(data);
-      } catch (error) {
-        console.error('Production order loading error:', error);
+      if (!response.ok) {
+        throw new Error('Unable to load orders.');
       }
-    }
 
-    loadOrders();
-    loadProductionJobs();
-  }, []);
+      const data: ProductionOrder[] = await response.json();
+      setOrders(data);
+    } catch (error) {
+      console.error('Production order loading error:', error);
+    }
+  }
+
+  loadOrders();
+  loadProductionJobs();
+
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get('action') === 'create') {
+    setEditingJobId(null);
+    setForm(emptyForm);
+    setModalOpen(true);
+
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname
+    );
+  }
+}, []);
+
   const [activeStatus, setActiveStatus] = useState('All');
   const [selectedJob, setSelectedJob] = useState<ProductionJob | null>(null);
   const [modalOpen, setModalOpen] = useState(false);

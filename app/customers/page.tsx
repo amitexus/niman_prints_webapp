@@ -185,31 +185,45 @@ export default function CustomersPage() {
     }
   }
 
-  useEffect(() => {
-    async function loadCustomers() {
-      try {
-        setLoading(true);
-        setError('');
+  
+useEffect(() => {
+  async function loadCustomers() {
+    try {
+      setLoading(true);
+      setError('');
 
-        const response = await fetch('/api/customers?active_only=true');
-        const data = await response.json();
+      const response = await fetch('/api/customers?active_only=true');
+      const data = await response.json();
 
-        if (!response.ok) {
-          throw new Error(data.detail || 'Failed to load customers');
-        }
-
-        setCustomers(data.map(mapCustomer));
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Something went wrong'
-        );
-      } finally {
-        setLoading(false);
+      if (!response.ok) {
+        throw new Error(data.detail || 'Failed to load customers');
       }
-    }
 
-    loadCustomers();
-  }, []);
+      setCustomers(data.map(mapCustomer));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Something went wrong'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  loadCustomers();
+
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get('action') === 'create') {
+    openCreate();
+
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname
+    );
+  }
+}, []);
+
 
   useEffect(() => {
     if (!selectedCustomer) {

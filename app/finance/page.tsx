@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -14,8 +14,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+
 import {
-  initialTransactions,
+  mapFinanceTransaction,
   type FinanceCategory,
   type FinanceTransaction,
   type FinanceTransactionType,
@@ -65,15 +66,209 @@ function Field({
   );
 }
 
+type FinanceDashboard = {
+  currency: string;
+  period: {
+    start_date: string | null;
+    end_date: string | null;
+  };
+  total_income: number;
+  total_expenses: number;
+  net_cash_flow: number;
+  customer_income: number;
+  manual_income: number;
+  supplier_payments: number;
+  manual_expenses: number;
+  counts: {
+    customer_payments: number;
+    supplier_payments: number;
+    manual_transactions: number;
+  };
+  monthly_summary: {
+    month: string;
+    income: number;
+    expenses: number;
+    net_cash_flow: number;
+  }[];
+};
+
+type FinanceReports = {
+  currency: string;
+  period: {
+    start_date: string | null;
+    end_date: string | null;
+  };
+  summary: {
+    total_income: number;
+    total_cash_outflows: number;
+    net_cash_flow: number;
+  };
+  income_by_source: Record<string, number>;
+  income_by_category: Record<string, number>;
+  income_by_payment_method: Record<string, number>;
+  cash_outflows_by_category: Record<string, number>;
+  cash_outflows_by_payment_method: Record<string, number>;
+  monthly_summary: {
+    month: string;
+    income: number;
+    expenses: number;
+    net_cash_flow: number;
+  }[];
+};
+
 export default function FinancePage() {
   const [transactions, setTransactions] =
-    useState<FinanceTransaction[]>(initialTransactions);
+    useState<FinanceTransaction[]>([]);
+
+  const [transactionsLoading, setTransactionsLoading] = useState(true);
+  const [transactionsError, setTransactionsError] = useState('');
+
+  const [dashboard, setDashboard] = useState<FinanceDashboard | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState('');
+  const [reports, setReports] = useState<FinanceReports | null>(null);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  useEffect(() => {
+    async function loadDashboard() {
+      try {
+        setDashboardLoading(true);
+        setDashboardError('');
+
+        const response = await fetch('/api/finance/dashboard', {
+          cache: 'no-store',
+        });
+
+        if (!response.ok) {
+          throw new Error('Unable to load finance dashboard.');
+        }
+
+        const data: FinanceDashboard = await response.json();
+        setDashboard(data);
+      } catch (error) {
+        setDashboardError(
+          error instanceof Error
+            ? error.message
+            : 'Something went wrong.'
+        );
+      } finally {
+        setDashboardLoading(false);
+      }
+    }
+
+    loadDashboard();
+  }, []);
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
   const [monthFilter, setMonthFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
   const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    async function loadReports() {
+      try {
+        setReportsLoading(true);
+
+        const params = new URLSearchParams();
+
+        if (monthFilter !== 'All') {
+          const [year, month] = monthFilter.split('-');
+
+          const startDate = `${year}-${month}-01`;
+          const lastDay = new Date(
+            Number(year),
+            Number(month),
+            0,
+          ).getDate();
+
+          const endDate = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
+
+          params.set('start_date', startDate);
+          params.set('end_date', endDate);
+        }
+
+        const query = params.toString();
+
+        const response = await fetch(
+          `/api/finance/reports${query ? `?${query}` : ''}`,
+          { cache: 'no-store' },
+        );
+
+        if (!response.ok) {
+          throw new Error('Unable to load finance reports.');
+        }
+
+        const data: FinanceReports = await response.json();
+        setReports(data);
+      } catch (error) {
+        console.error('Finance reports error:', error);
+      } finally {
+        setReportsLoading(false);
+      }
+    }
+
+    loadReports();
+  }, [monthFilter]);
+
+  useEffect(() => {
+    async function loadTransactions() {
+      try {
+        setTransactionsLoading(true);
+        setTransactionsError('');
+
+        const params = new URLSearchParams();
+
+        if (typeFilter !== 'All') {
+          params.set('type', typeFilter);
+        }
+
+        if (monthFilter !== 'All') {
+          const [year, month] = monthFilter.split('-');
+
+          const startDate = `${year}-${month}-01`;
+          const lastDay = new Date(
+            Number(year),
+            Number(month),
+            0,
+          ).getDate();
+
+          const endDate = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
+
+          params.set('start_date', startDate);
+          params.set('end_date', endDate);
+        }
+
+        if (search.trim()) {
+          params.set('search', search.trim());
+        }
+
+        const query = params.toString();
+
+        const response = await fetch(
+          `/api/finance/transactions/history${query ? `?${query}` : ''}`,
+          { cache: 'no-store' },
+        );
+
+        if (!response.ok) {
+          throw new Error('Unable to load transaction history.');
+        }
+
+        const data = await response.json();
+
+        setTransactions(data.map(mapFinanceTransaction));
+      } catch (error) {
+        setTransactionsError(
+          error instanceof Error
+            ? error.message
+            : 'Something went wrong.',
+        );
+      } finally {
+        setTransactionsLoading(false);
+      }
+    }
+
+    loadTransactions();
+  }, [typeFilter, monthFilter, search]);
 
   const [form, setForm] = useState({
     description: '',
@@ -88,28 +283,25 @@ export default function FinancePage() {
     notes: '',
   });
 
-  const totals = useMemo(() => {
-    const income = transactions
-      .filter((item) => item.type === 'Income')
-      .reduce(
-        (sum, item) => sum + item.amount * item.exchangeRate,
-        0,
-      );
+  useEffect(() => {
+  const params = new URLSearchParams(window.location.search);
 
-    const expenses = transactions
-      .filter((item) => item.type === 'Expense')
-      .reduce(
-        (sum, item) => sum + item.amount * item.exchangeRate,
-        0,
-      );
+  if (params.get('action') === 'create') {
+    setShowModal(true);
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+}, []);
 
-    return {
-      income,
-      expenses,
-      profit: income - expenses,
-      count: transactions.length,
-    };
-  }, [transactions]);
+  const totals = {
+    income: dashboard?.total_income ?? 0,
+    expenses: dashboard?.total_expenses ?? 0,
+    profit: dashboard?.net_cash_flow ?? 0,
+    count: dashboard
+      ? dashboard.counts.customer_payments +
+      dashboard.counts.supplier_payments +
+      dashboard.counts.manual_transactions
+      : 0,
+  };
 
   const months = useMemo(() => {
     return Array.from(
@@ -146,46 +338,27 @@ export default function FinancePage() {
     const selectedMonth =
       monthFilter === 'All' ? today.slice(0, 7) : monthFilter;
 
-    const monthTransactions = transactions.filter((item) =>
-      item.date.startsWith(selectedMonth),
+    const monthData = dashboard?.monthly_summary.find(
+      (item) => item.month === selectedMonth,
     );
 
-    const income = monthTransactions
-      .filter((item) => item.type === 'Income')
-      .reduce((sum, item) => sum + item.amount * item.exchangeRate, 0);
-
-    const expenses = monthTransactions
-      .filter((item) => item.type === 'Expense')
-      .reduce((sum, item) => sum + item.amount * item.exchangeRate, 0);
-
     return {
-      income,
-      expenses,
-      profit: income - expenses,
+      income: monthData?.income ?? 0,
+      expenses: monthData?.expenses ?? 0,
+      profit: monthData?.net_cash_flow ?? 0,
       label: selectedMonth,
     };
-  }, [transactions, monthFilter]);
+  }, [dashboard, monthFilter]);
 
   const categoryExpenses = useMemo(() => {
-    return categories
-      .map((category) => ({
+    return Object.entries(reports?.cash_outflows_by_category ?? {})
+      .map(([category, amount]) => ({
         category,
-        amount: transactions
-          .filter(
-            (item) =>
-              item.type === 'Expense' &&
-              item.category === category &&
-              (monthFilter === 'All' ||
-                item.date.startsWith(monthFilter)),
-          )
-          .reduce(
-            (sum, item) => sum + item.amount * item.exchangeRate,
-            0,
-          ),
+        amount,
       }))
       .filter((item) => item.amount > 0)
       .sort((a, b) => b.amount - a.amount);
-  }, [transactions, monthFilter]);
+  }, [reports]);
 
   const maxExpense = Math.max(
     ...categoryExpenses.map((item) => item.amount),
@@ -207,48 +380,121 @@ export default function FinancePage() {
     });
   }
 
-  function saveTransaction(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  
+async function saveTransaction(event: React.FormEvent<HTMLFormElement>) {
+  event.preventDefault();
 
-    const amount = Number(form.amount);
-    const exchangeRate = Number(form.exchangeRate);
+  const amount = Number(form.amount);
+  const exchangeRate = Number(form.exchangeRate);
 
-    if (
-      !form.description.trim() ||
-      !Number.isFinite(amount) ||
-      amount <= 0 ||
-      !Number.isFinite(exchangeRate) ||
-      exchangeRate <= 0
-    ) {
-      return;
+  if (
+    !form.description.trim() ||
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    !Number.isFinite(exchangeRate) ||
+    exchangeRate <= 0
+  ) {
+    return;
+  }
+
+  try {
+    const response = await fetch("/api/finance/transactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        date: form.date,
+        description: form.description.trim(),
+        type: form.type,
+        category: form.category,
+        amount,
+        currency: form.currency,
+        exchange_rate: exchangeRate,
+        payment_method: form.paymentMethod,
+        reference: form.reference.trim(),
+        notes: form.notes.trim(),
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || "Unable to save transaction."
+      );
     }
 
-    const transaction: FinanceTransaction = {
-      id: `TXN-${Date.now()}`,
-      date: form.date,
-      description: form.description.trim(),
-      type: form.type,
-      category: form.category,
-      amount,
-      currency: form.currency,
-      exchangeRate,
-      paymentMethod: form.paymentMethod,
-      reference: form.reference.trim(),
-      notes: form.notes.trim(),
-    };
-
-    setTransactions((current) => [transaction, ...current]);
     setShowModal(false);
     resetForm();
-  }
 
-  function deleteTransaction(id: string) {
-    if (!window.confirm('Delete this transaction?')) return;
+    // Refresh live transaction history.
+    const historyResponse = await fetch(
+      "/api/finance/transactions/history",
+      { cache: "no-store" }
+    );
 
-    setTransactions((current) =>
-      current.filter((item) => item.id !== id),
+    if (!historyResponse.ok) {
+      throw new Error("Transaction saved, but history refresh failed.");
+    }
+
+    const historyData = await historyResponse.json();
+    setTransactions(historyData.map(mapFinanceTransaction));
+
+  } catch (error) {
+    console.error("Save transaction error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Unable to save transaction."
     );
   }
+}
+
+  
+async function deleteTransaction(id: string) {
+  const transaction = transactions.find((item) => item.id === id);
+
+  if (!transaction || !transaction.canDelete) {
+    return;
+  }
+
+  if (!window.confirm("Delete this transaction?")) {
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `/api/finance/transactions/${id}`,
+      {
+        method: "DELETE",
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || "Unable to delete transaction."
+      );
+    }
+
+    setTransactions((current) =>
+      current.filter((item) => item.id !== id)
+    );
+
+  } catch (error) {
+    console.error("Delete transaction error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Unable to delete transaction."
+    );
+  }
+}
+
 
   function exportCSV() {
     const headers = [
@@ -338,39 +584,32 @@ export default function FinancePage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-200">
-          <strong>Demo accounting data:</strong> These figures are sample
-          transactions. This module currently stores changes in browser
-          memory only. It is not connected to live orders, purchases,
-          inventory, bank accounts or VAT records.
-        </div>
-
         <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[
             {
               label: 'Total income',
-              value: formatNPR(totals.income),
+              value: dashboardLoading ? 'Loading...' : formatNPR(totals.income),
               icon: ArrowDownLeft,
               color: 'text-emerald-400',
               note: 'All recorded income',
             },
             {
               label: 'Total expenses',
-              value: formatNPR(totals.expenses),
+              value: dashboardLoading ? 'Loading...' : formatNPR(totals.expenses),
               icon: ArrowUpRight,
               color: 'text-rose-400',
               note: 'All recorded expenses',
             },
             {
               label: 'Net balance',
-              value: formatNPR(totals.profit),
+              value: dashboardLoading ? 'Loading...' : formatNPR(totals.profit),
               icon: Wallet,
               color: totals.profit >= 0 ? 'text-emerald-400' : 'text-rose-400',
               note: 'Income minus expenses',
             },
             {
               label: 'Transactions',
-              value: String(totals.count),
+              value: dashboardLoading ? 'Loading...' : String(totals.count),
               icon: Banknote,
               color: 'text-violet-400',
               note: 'Recorded entries',
@@ -447,14 +686,13 @@ export default function FinancePage() {
                   <div
                     className="h-full rounded-full bg-emerald-400"
                     style={{
-                      width: `${
-                        monthlySummary.income + monthlySummary.expenses > 0
-                          ? (monthlySummary.income /
-                              (monthlySummary.income +
-                                monthlySummary.expenses)) *
-                            100
-                          : 0
-                      }%`,
+                      width: `${monthlySummary.income + monthlySummary.expenses > 0
+                        ? (monthlySummary.income /
+                          (monthlySummary.income +
+                            monthlySummary.expenses)) *
+                        100
+                        : 0
+                        }%`,
                     }}
                   />
                 </div>
@@ -471,14 +709,13 @@ export default function FinancePage() {
                   <div
                     className="h-full rounded-full bg-rose-400"
                     style={{
-                      width: `${
-                        monthlySummary.income + monthlySummary.expenses > 0
-                          ? (monthlySummary.expenses /
-                              (monthlySummary.income +
-                                monthlySummary.expenses)) *
-                            100
-                          : 0
-                      }%`,
+                      width: `${monthlySummary.income + monthlySummary.expenses > 0
+                        ? (monthlySummary.expenses /
+                          (monthlySummary.income +
+                            monthlySummary.expenses)) *
+                        100
+                        : 0
+                        }%`,
                     }}
                   />
                 </div>
@@ -495,10 +732,14 @@ export default function FinancePage() {
           <div className="surface rounded-2xl p-5">
             <h2 className="font-semibold text-white">Expense breakdown</h2>
             <p className="mt-1 text-xs text-muted">
-              Recorded expenses by category
+              Live cash outflows by category
             </p>
 
-            {categoryExpenses.length === 0 ? (
+            {reportsLoading ? (
+              <p className="py-12 text-center text-sm text-muted">
+                Loading expense breakdown...
+              </p>
+            ) : categoryExpenses.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted">
                 No expenses recorded for this period.
               </p>
@@ -628,13 +869,15 @@ export default function FinancePage() {
                       {formatNPR(item.amount * item.exchangeRate)}
                     </td>
                     <td className="px-5 py-4 text-right">
-                      <button
-                        onClick={() => deleteTransaction(item.id)}
-                        title="Delete transaction"
-                        className="rounded-lg p-2 text-muted transition hover:bg-rose-400/10 hover:text-rose-400"
-                      >
-                        <X size={16} />
-                      </button>
+                      {item.canDelete && (
+                        <button
+                          onClick={() => deleteTransaction(item.id)}
+                          title="Delete transaction"
+                          className="rounded-lg p-2 text-muted transition hover:bg-rose-400/10 hover:text-rose-400"
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -830,7 +1073,7 @@ export default function FinancePage() {
                 <p className="mt-1 text-xl font-semibold text-white">
                   {formatNPR(
                     (Number(form.amount) || 0) *
-                      (Number(form.exchangeRate) || 0),
+                    (Number(form.exchangeRate) || 0),
                   )}
                 </p>
                 {form.currency === 'INR' && (

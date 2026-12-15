@@ -267,8 +267,22 @@ export default function OrdersPage() {
   }
 
   useEffect(() => {
-    loadOrders();
-  }, []);
+  loadOrders();
+
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get('action') === 'create') {
+    setError('');
+    setShowCreate(true);
+
+    // Remove the action parameter after opening the modal
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname
+    );
+  }
+}, []);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {

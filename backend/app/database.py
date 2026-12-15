@@ -28,7 +28,11 @@ def connect_to_mongodb() -> Database:
     )
 
     # Verify the actual database connection.
-    new_client.admin.command("ping")
+    try:
+       new_client.admin.command("ping")
+    except Exception:
+       new_client.close()
+       raise
 
     client = new_client
     db = client[MONGODB_DATABASE]

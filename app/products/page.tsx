@@ -39,45 +39,59 @@ export default function ProductsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
 
-  useEffect(() => {
-    async function loadProducts() {
-      try {
-        setLoading(true);
-        setError("");
+  
+useEffect(() => {
+  async function loadProducts() {
+    try {
+      setLoading(true);
+      setError("");
 
-        const response = await fetch("/api/products");
+      const response = await fetch("/api/products");
 
-        if (!response.ok) {
-          throw new Error("Unable to load products from the server.");
-        }
-
-        const data = await response.json();
-
-        const formattedProducts: Product[] = data.map((item: any) => ({
-          id: item.id,
-          name: item.name,
-          sku: item.sku,
-          category: item.category,
-          costPrice: item.cost_price,
-          sellingPrice: item.selling_price,
-          stock: item.stock_quantity,
-          lowStockAt: item.low_stock_threshold,
-          status: item.is_active ? "Active" : "Archived",
-          customization: item.customization ?? [],
-        }));
-
-        setProducts(formattedProducts);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Something went wrong."
-        );
-      } finally {
-        setLoading(false);
+      if (!response.ok) {
+        throw new Error("Unable to load products from the server.");
       }
-    }
 
-    loadProducts();
-  }, []);
+      const data = await response.json();
+
+      const formattedProducts: Product[] = data.map((item: any) => ({
+        id: item.id,
+        name: item.name,
+        sku: item.sku,
+        category: item.category,
+        costPrice: item.cost_price,
+        sellingPrice: item.selling_price,
+        stock: item.stock_quantity,
+        lowStockAt: item.low_stock_threshold,
+        status: item.is_active ? "Active" : "Archived",
+        customization: item.customization ?? [],
+      }));
+
+      setProducts(formattedProducts);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  loadProducts();
+
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get("action") === "create") {
+    openCreate();
+
+    window.history.replaceState(
+      {},
+      "",
+      window.location.pathname
+    );
+  }
+}, []);
+
 
 
   const filtered = useMemo(() => {
